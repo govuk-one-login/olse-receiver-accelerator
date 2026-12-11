@@ -1,0 +1,55 @@
+name: Notify Slack on workflow failure
+
+on:
+  workflow_run:
+    workflows:
+      - "CI"
+      - "Delete feature branch stack"
+      - "Deploy Feature Branch"
+      - "Deploy Main Branch"
+      - "Ensure SHA pinned actions"
+      - "Implementor Tests"
+      - "Upload Vendor test image to ECR"
+      - "Vendor Tests"
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Notify Slack
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send failure notification to Slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SET_SLACK_WEBHOOK_URL }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          TRIGGERED_BY: ${{ github.event.workflow_run.triggering_actor.login || github.event.workflow_run.actor.login || github.event.workflow_run.head_commit.author.name || 'unknown' }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::error::SET_SLACK_WEBHOOK_URL secret is not set in this repository, so the failure of '$WORKFLOW_NAME' could not be sent to Slack"
+            exit 1
+          fi
+          if [ "$BRANCH" = "$DEFAULT_BRANCH" ]; then
+            branch_type="MAIN BRANCH"
+          else
+            branch_type="Feature branch"
+          fi
+          payload=$(jq -n \
+            --arg workflow_name "$WORKFLOW_NAME" \
+            --arg repository "$REPOSITORY" \
+            --arg branch "$BRANCH" \
+            --arg branch_type "$branch_type" \
+            --arg run_url "$RUN_URL" \
+            --arg triggered_by "$TRIGGERED_BY" \
+            '{workflow_name: $workflow_name, repository: $repository, branch: $branch, branch_type: $branch_type, run_url: $run_url, triggered_by: $triggered_by}')
+          curl --fail --silent --show-error -X POST \
+            -H 'Content-type: application/json' \
+            --data "$payload" \
+            "$SLACK_WEBHOOK_URL"
